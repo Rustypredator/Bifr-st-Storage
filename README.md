@@ -14,6 +14,8 @@ Fertige Versionen gibt es unter **Releases** (`BifrostStorage-<Version>.zip`). D
 - **Vortex:** **Mods → Install From File** (oder das Zip ins Vortex-Fenster ziehen), dann aktivieren und deployen.
 - **Von Hand / Server:** den Ordner `BifrostStorage` nach `BepInEx/plugins` entpacken.
 
+**Dedizierter Server:** Die DLL muss auch auf den Server und zu jedem Mitspieler (Jotunn prüft das beim Verbinden).
+
 ## Bauen
 
 Benötigt das .NET SDK (8 oder neuer) und eine Valheim-Installation (Spiel oder Dedicated Server) für die
@@ -33,11 +35,6 @@ Jeder Push auf `main` baut die Mod mit GitHub Actions und veröffentlicht ein Re
 `<Version>` in `BifrostStorage.csproj`. Ist diese Version schon veröffentlicht, nimmt der Workflow die nächste freie
 Patch-Version (0.6.0 → 0.6.1 → …). Für eine neue Minor- oder Major-Version `<Version>` in der csproj erhöhen.
 Gebaut wird dort gegen den Valheim Dedicated Server (per SteamCMD, anonym), Spiel-Dateien liegen nie im Repo.
-
-**Dedizierter Server:** Die DLL muss auch auf den Server und zu jedem Mitspieler (Jotunn prüft das beim Verbinden).
-
-**Vor dem Entfernen der Rune-Mod:** Rune-Truhen leeren! Ohne die Mod werden deren Truhen nicht mehr geladen,
-und die Inhalte sind dann nicht mehr erreichbar.
 
 ## Bauteile (Hammer → Sonstiges, Werkbank)
 
@@ -85,17 +82,17 @@ Vorschau ihre künftige Reichweite. Beim Platzieren von Terminal oder Bifröst-T
 aller Terminals in der Nähe. Der Terminal-Kreis ist hellblau (Config `RangeColor`), damit man ihn nicht mit den
 weißen Kreisen von Werkbank & Co. verwechselt.
 
-## Was anders ist als bei der Rune-Mod
+## Technik & Kompatibilität
 
 - **Inventarzeilen:** Keine feste Zeilenzahl. Jede Zeile des echten Inventars zählt, also auch die beim Händler
   gekaufte Zeile, Zeilen von ValheimPlus und Extra-Zeilen von EAQS. Ausgelassen werden nur Zellen, die
   Equipment & Quick Slots über seine API (`IsSlotCell`) als eigene Slots meldet, sowie ausgerüstete Gegenstände.
-- **UI:** Das Fenster liegt rechts neben dem Inventar, statt darunter. Das Crafting-Panel ist ausgeblendet, solange
-  das Terminal offen ist. Das Fenster liegt in der UI-Reihenfolge unter den Dialogen des Spiels und kann sie nicht
-  verdecken. Die Slots sind das `InventoryGrid` des Spiels (gleiche Icons, Tooltips, Haltbarkeit).
-- **Lag:** Truhen werden über eine Liste gefunden, nicht über eine Szenensuche. Alle Truhen werden gleichzeitig
-  angefragt, mit dem Öffnen-Mechanismus des Spiels. Der Inhalt erscheint sofort aus den schon geladenen Daten.
-  Die Liste wird nur bei Änderungen neu berechnet, die Slots nur seitenweise neu erzeugt.
+- **UI:** Das Fenster liegt rechts neben dem Inventar. Das Crafting-Panel ist ausgeblendet, solange das Terminal
+  offen ist. Das Fenster liegt in der UI-Reihenfolge unter den Dialogen des Spiels und kann sie nicht verdecken.
+  Die Slots sind das `InventoryGrid` des Spiels (gleiche Icons, Tooltips, Haltbarkeit).
+- **Performance:** Truhen werden über eine Liste gefunden, nicht über eine Szenensuche. Alle Truhen werden
+  gleichzeitig angefragt, mit dem Öffnen-Mechanismus des Spiels. Der Inhalt erscheint sofort aus den schon geladenen
+  Daten. Die Liste wird nur bei Änderungen neu berechnet, die Slots nur seitenweise neu erzeugt.
   Mit `TimingLog = true` stehen die Zeiten in `BepInEx\LogOutput.log`.
 
 ## Routing (optional, standardmäßig aus)

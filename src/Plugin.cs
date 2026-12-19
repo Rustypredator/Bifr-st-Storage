@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Collections.Generic;
 using BepInEx;
 using BepInEx.Configuration;
@@ -37,6 +38,7 @@ namespace BifrostStorage
         internal static ConfigEntry<int> VisibleRows;
         internal static ConfigEntry<Vector2> PanelOffset;
         internal static ConfigEntry<KeyboardShortcut> DragKey;
+        internal static ConfigEntry<KeyboardShortcut> FilterKey;
         internal static ConfigEntry<Color> RangeColor;
         internal static ConfigEntry<StorageUI.SortMode> Sort;
         internal static ConfigEntry<bool> StoreAllKeepsHotbar;
@@ -74,9 +76,13 @@ namespace BifrostStorage
             BindChestTiers(Admin);
 
             Routing = Config.Bind("5 - Routing", "Enabled", false,
-                new ConfigDescription("Optional. Lets network chests be set to 'contents filter' (Shift+E on the chest): such a chest " +
-                    "only receives items from the terminal that it already holds, and gets them first. Off: all chests are equal. (Synced from server)",
+                new ConfigDescription("Optional. Lets network chests get a filter (filter key on the chest): such a chest only receives " +
+                    "items from the terminal that it already holds, or the items selected for it, and gets them first. " +
+                    "Off: all chests are equal. (Synced from server)",
                     null, Admin()));
+            FilterKey = Config.Bind("5 - Routing", "FilterKey", new KeyboardShortcut(KeyCode.BackQuote),
+                "Look at a network chest and press this key to open its filter dialog. Default: the key left of 1 " +
+                "(^ on German keyboards, ` on US keyboards).");
 
             Columns = Config.Bind("2 - Display", "Columns", 10,
                 new ConfigDescription("Item columns in the terminal window.", new AcceptableValueRange<int>(8, 16)));
@@ -214,6 +220,14 @@ namespace BifrostStorage
 
         internal static readonly List<ChestTier> ChestTiers = new List<ChestTier>();
 
+        /// <summary>Filter key as shown in hover texts: the key left of 1 is "^" on German, "`" on US keyboards.</summary>
+        internal static string FilterKeyLabel()
+        {
+            KeyboardShortcut k = FilterKey.Value;
+            if (k.MainKey == KeyCode.BackQuote && !k.Modifiers.Any()) return "$sn_key_backquote";
+            return k.ToString();
+        }
+
         internal static ChestTier TierOf(int index) => index >= 0 && index < ChestTiers.Count ? ChestTiers[index] : null;
 
         private static void AddChest(ChestTier tier)
@@ -316,6 +330,21 @@ namespace BifrostStorage
                 { "sn_filter_contents", "everything it holds" },
                 { "sn_filter_empty", "empty: accepts nothing from the terminal" },
                 { "sn_filter_only", "only" },
+                { "sn_key_backquote", "`" },
+                { "sn_routing_disabled", "Chest filters are switched off on this server" },
+                { "sn_filter_title", "Filter" },
+                { "sn_filter_mode_off", "Off" },
+                { "sn_filter_mode_contents", "Everything it holds" },
+                { "sn_filter_mode_items", "Selected items" },
+                { "sn_filter_selected", "Selected items (click removes)" },
+                { "sn_filter_in_chest", "In this chest (click adds)" },
+                { "sn_filter_search", "Search all items (click adds)" },
+                { "sn_filter_search_hint", "Item name ..." },
+                { "sn_filter_none", "nothing selected" },
+                { "sn_filter_help_off", "No filter: the chest is a normal network chest." },
+                { "sn_filter_help_contents", "Receives from the terminal only what it already holds, and gets it first." },
+                { "sn_filter_help_items", "Receives from the terminal only the selected items, and gets them first. Tidy moves everything else out." },
+                { "sn_apply", "Apply" },
                 { "sn_slots_filtered", "free in filter chests" },
                 { "sn_open", "Open Bifröst" },
                 { "sn_hold_stack", "hold: place stacks" },
@@ -378,6 +407,21 @@ namespace BifrostStorage
                 { "sn_filter_contents", "alles, was drin liegt" },
                 { "sn_filter_empty", "leer: nimmt vom Terminal nichts an" },
                 { "sn_filter_only", "nur" },
+                { "sn_key_backquote", "^" },
+                { "sn_routing_disabled", "Truhen-Filter sind auf diesem Server ausgeschaltet" },
+                { "sn_filter_title", "Filter" },
+                { "sn_filter_mode_off", "Aus" },
+                { "sn_filter_mode_contents", "Alles, was drin liegt" },
+                { "sn_filter_mode_items", "Ausgewählte Items" },
+                { "sn_filter_selected", "Ausgewählt (Klick entfernt)" },
+                { "sn_filter_in_chest", "In dieser Truhe (Klick fügt hinzu)" },
+                { "sn_filter_search", "Alle Items durchsuchen (Klick fügt hinzu)" },
+                { "sn_filter_search_hint", "Item-Name ..." },
+                { "sn_filter_none", "nichts ausgewählt" },
+                { "sn_filter_help_off", "Kein Filter: eine normale Netzwerk-Truhe." },
+                { "sn_filter_help_contents", "Bekommt vom Terminal nur, was schon drin liegt, und zwar zuerst." },
+                { "sn_filter_help_items", "Bekommt vom Terminal nur die ausgewählten Items, und zwar zuerst. Aufräumen räumt alles andere aus." },
+                { "sn_apply", "Übernehmen" },
                 { "sn_slots_filtered", "frei in Filter-Truhen" },
                 { "sn_open", "Bifröst öffnen" },
                 { "sn_hold_stack", "halten: Stapel einlagern" },

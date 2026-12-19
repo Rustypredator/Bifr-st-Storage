@@ -99,20 +99,25 @@ weißen Kreisen von Werkbank & Co. verwechselt.
 
 ## Routing (optional, standardmäßig aus)
 
-Nur wenn der Server `5 - Routing` → `Enabled = true` setzt. Dann schaltet **Shift + E** auf einer Bifröst-Truhe den
-Filter durch: **aus → alles, was drin liegt → nur Gegenstand A → nur Gegenstand B → … → aus**. Die Gegenstände in
-der Liste sind die, die gerade in der Truhe liegen (alphabetisch). Wo man stehen bleibt, das gilt. Der Hover-Text
-und die Meldung zeigen den Zustand.
+Nur wenn der Server `5 - Routing` → `Enabled = true` setzt. Dann öffnet die Taste **^** (links neben der 1, auf
+US-Tastaturen **`**), während man eine Bifröst-Truhe anschaut, deren Filter-Dialog:
+
+- Oben der Modus: **Aus**, **Alles, was drin liegt** oder **Ausgewählte Items**.
+- Darunter die ausgewählten Items (Klick entfernt), die Items, die gerade in der Truhe liegen (Klick fügt hinzu), und
+  eine Suche über alle Items im Spiel (Klick fügt hinzu). Wer ein Item wählt, schaltet damit auf „Ausgewählte Items“.
+- **Übernehmen** (oder Enter) speichert, **Abbrechen** (oder Esc / ^) verwirft. Der Hover-Text zeigt den Filter.
+- Die Taste lässt sich unter `5 - Routing` → `FilterKey` ändern.
 
 | Modus | Nimmt vom Terminal an | Beim Aufräumen |
 |---|---|---|
 | aus | alles (normale Truhe) | nimmt Überlauf auf |
 | alles, was drin liegt | nur Gegenstände, die schon drin liegen (zuerst) | holt diese aus normalen Truhen |
-| nur Gegenstand X | nur X, auch wenn die Truhe leer ist (zuerst) | gibt alles andere ab (an passende Filter-Truhen, sonst an normale Truhen) und holt X aus normalen Truhen |
+| ausgewählte Items | nur die gewählten Items, auch wenn die Truhe leer ist (zuerst) | gibt alles andere ab (an passende Filter-Truhen, sonst an normale Truhen) und holt die gewählten Items aus normalen Truhen |
 
 - Was keinen Platz findet, bleibt liegen. Ist eine Filter-Truhe voll, geht der Rest an normale Truhen.
 - Eine leere Truhe im Modus „alles, was drin liegt“ nimmt vom Terminal nichts an (steht im Hover-Text).
-- Von Hand kann man weiter alles hineinlegen. Der Filter wirkt beim Einlagern über das Terminal und beim Aufräumen.
+- Von Hand (oder durch andere Mods) kann weiter alles hineingelegt werden. Der Filter wirkt beim Einlagern über das
+  Terminal und beim Aufräumen, das Fremdes wieder ausräumt.
 - Die Statuszeile zählt freie Slots getrennt: normale Truhen (für alles) und Filter-Truhen (nur für ihre
   Gegenstände). Die Farbe richtet sich nach den normalen Truhen.
 - Ist Routing aus, wird die Einstellung ignoriert (bleibt aber an der Truhe gespeichert).

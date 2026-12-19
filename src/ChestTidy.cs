@@ -92,7 +92,7 @@ namespace BifrostStorage
                 NetworkChest nc = NetworkChest.Of(f);
                 Inventory finv = f.GetInventory();
                 var names = new HashSet<string>(nc.RouteMode == NetworkChest.RouteItem
-                    ? new[] { nc.RouteItemName }
+                    ? nc.RouteItems
                     : finv.GetAllItems().Select(i => i.m_shared.m_name));
                 foreach (Container u in unfiltered)
                 {

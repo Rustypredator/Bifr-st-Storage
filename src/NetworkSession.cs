@@ -564,8 +564,8 @@ namespace BifrostStorage
                             known.Add(it.m_shared.m_name);
                         // An empty "specific item" chest still asks for its item.
                         NetworkChest nc = NetworkChest.Of(c);
-                        if (nc && nc.IsFiltered && nc.RouteMode == NetworkChest.RouteItem && nc.RouteItemName.Length > 0)
-                            known.Add(nc.RouteItemName);
+                        if (nc && nc.IsFiltered && nc.RouteMode == NetworkChest.RouteItem)
+                            known.UnionWith(nc.RouteItems);
                     }
                 }
 

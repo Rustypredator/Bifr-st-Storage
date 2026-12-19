@@ -32,8 +32,17 @@ namespace BifrostStorage
         /// <summary>Routing mode stored on the chest; counts only while routing is enabled on the server.</summary>
         internal int RouteMode => _nview && _nview.IsValid() ? _nview.GetZDO().GetInt(RouteKey) : RouteOff;
 
-        /// <summary>Item name (m_shared.m_name token) of the "specific item" filter.</summary>
-        internal string RouteItemName => _nview && _nview.IsValid() ? _nview.GetZDO().GetString(RouteItemKey) : "";
+        /// <summary>Item names (m_shared.m_name tokens) of the "selected items" filter, stored comma-separated.</summary>
+        internal List<string> RouteItems => ParseItems(_nview && _nview.IsValid() ? _nview.GetZDO().GetString(RouteItemKey) : "");
+
+        internal static List<string> ParseItems(string stored)
+        {
+            var list = new List<string>();
+            if (string.IsNullOrEmpty(stored)) return list;
+            foreach (string s in stored.Split(','))
+                if (s.Length > 0 && !list.Contains(s)) list.Add(s);
+            return list;
+        }
 
         internal bool IsFiltered => Plugin.Routing.Value && RouteMode != RouteOff;
 
@@ -55,54 +64,50 @@ namespace BifrostStorage
                         if (it.m_shared.m_name == itemName) return true;
                     return false;
                 case RouteItem:
-                    return RouteItemName == itemName;
+                    return RouteItems.Contains(itemName);
                 default:
                     return true;
             }
         }
 
-        /// <summary>
-        /// Shift+E cycles: off -> all contents -> each item currently in the chest (alphabetically) -> off.
-        /// The owner writes the ZDO, so the request goes to it as an RPC.
-        /// </summary>
-        internal void ToggleRoute(Humanoid user)
+        /// <summary>Whether the local player may change this chest's filter (ward, private chest).</summary>
+        internal bool CanEditFilter()
         {
-            if (!_nview || !_nview.IsValid()) return;
-            var names = new List<string>();
-            foreach (ItemDrop.ItemData it in Container.GetInventory().GetAllItems())
-                if (!names.Contains(it.m_shared.m_name)) names.Add(it.m_shared.m_name);
-            int mode = RouteMode;
-            string current = RouteItemName;
-            if (mode == RouteItem && current.Length > 0 && !names.Contains(current)) names.Add(current);
-            names.Sort((a, b) => string.Compare(Localization.instance.Localize(a), Localization.instance.Localize(b),
-                System.StringComparison.CurrentCultureIgnoreCase));
-
-            // Sequence: [off, contents, item 0, item 1, ...]
-            int index = mode == RouteContents ? 1 : mode == RouteItem ? 2 + Mathf.Max(0, names.IndexOf(current)) : 0;
-            int next = (index + 1) % (2 + names.Count);
-            int nextMode = next == 0 ? RouteOff : next == 1 ? RouteContents : RouteItem;
-            string nextItem = nextMode == RouteItem ? names[next - 2] : "";
-
-            _nview.InvokeRPC("sn_SetRoute", nextMode, nextItem);
-            user.Message(MessageHud.MessageType.Center, Localization.instance.Localize("$sn_filter: " + Describe(nextMode, nextItem, false)));
+            if (!IsUsable()) return false;
+            if (Container.m_checkGuardStone && !PrivateArea.CheckAccess(transform.position)) return false;
+            return Container.CheckAccess(Game.instance.GetPlayerProfile().GetPlayerID());
         }
 
-        private void RPC_SetRoute(long sender, int mode, string item)
+        /// <summary>The owner writes the ZDO, so a filter change goes to it as an RPC.</summary>
+        internal void SetRoute(int mode, IEnumerable<string> items)
+        {
+            if (!_nview || !_nview.IsValid()) return;
+            var list = new List<string>();
+            foreach (string s in items)
+                if (!string.IsNullOrEmpty(s) && !s.Contains(",") && !list.Contains(s)) list.Add(s);
+            if (mode == RouteItem && list.Count == 0) mode = RouteOff;
+            _nview.InvokeRPC("sn_SetRoute", mode, string.Join(",", list));
+        }
+
+        private void RPC_SetRoute(long sender, int mode, string items)
         {
             if (!_nview.IsOwner()) return;
             if (mode != RouteContents && mode != RouteItem) mode = RouteOff;
             _nview.GetZDO().Set(RouteKey, mode);
-            _nview.GetZDO().Set(RouteItemKey, mode == RouteItem ? item ?? "" : "");
+            // The item list is kept in every mode, so switching modes in the dialog never loses a selection.
+            _nview.GetZDO().Set(RouteItemKey, items ?? "");
         }
 
-        private static string Describe(int mode, string item, bool empty)
+        internal static string Describe(int mode, List<string> items, bool empty)
         {
             switch (mode)
             {
                 case RouteContents:
                     return empty ? "<color=#ffb060>$sn_filter_empty</color>" : "<color=#ffd060>$sn_filter_contents</color>";
                 case RouteItem:
-                    return $"<color=#ffd060>$sn_filter_only {item}</color>";
+                    string names = string.Join(", ", items.GetRange(0, System.Math.Min(3, items.Count)));
+                    if (items.Count > 3) names += $" +{items.Count - 3}";
+                    return $"<color=#ffd060>$sn_filter_only {names}</color>";
                 default:
                     return "$sn_filter_off";
             }
@@ -130,8 +135,8 @@ namespace BifrostStorage
             string text = state + slots;
             if (Plugin.Routing.Value)
             {
-                string mode = Describe(RouteMode, RouteItemName, inv != null && inv.NrOfItems() == 0);
-                text += $"\n[<color=yellow><b>$KEY_AltPlace + $KEY_Use</b></color>] $sn_filter: {mode}";
+                string mode = Describe(RouteMode, RouteItems, inv != null && inv.NrOfItems() == 0);
+                text += $"\n[<color=yellow><b>{Plugin.FilterKeyLabel()}</b></color>] $sn_filter: {mode}";
             }
             return Localization.instance.Localize(text);
         }

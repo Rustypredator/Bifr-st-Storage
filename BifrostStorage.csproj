@@ -6,7 +6,7 @@
     <RootNamespace>BifrostStorage</RootNamespace>
     <LangVersion>latest</LangVersion>
     <!-- Base version. CI publishes this, or the next free patch version if this one is already released. -->
-    <Version>0.6.0</Version>
+    <Version>0.6.3</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>

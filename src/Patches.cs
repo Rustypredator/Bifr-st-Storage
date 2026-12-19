@@ -65,18 +65,26 @@ namespace BifrostStorage
             __instance.m_height = tier.Rows.Value;
         }
 
-        // Shift+E on a network chest switches its routing filter (only while routing is enabled on the server).
-        [HarmonyPrefix, HarmonyPatch(typeof(Container), nameof(Container.Interact))]
-        private static bool Container_Interact(Container __instance, Humanoid character, bool hold, bool alt, ref bool __result)
+        // The filter key while looking at a network chest opens its filter dialog.
+        [HarmonyPostfix, HarmonyPatch(typeof(Player), nameof(Player.Update))]
+        private static void Player_Update(Player __instance)
         {
-            if (!alt || hold || !Plugin.Routing.Value) return true;
-            NetworkChest chest = __instance.GetComponent<NetworkChest>();
-            if (!chest) return true;
-            __result = true;
-            if (__instance.m_checkGuardStone && !PrivateArea.CheckAccess(__instance.transform.position)) return false;
-            chest.ToggleRoute(character);
-            return false;
+            if (__instance != Player.m_localPlayer || FilterDialog.IsOpen || !__instance.TakeInput()) return;
+            if (!Plugin.FilterKey.Value.IsDown()) return;
+            UnityEngine.GameObject hover = __instance.GetHoverObject();
+            NetworkChest chest = hover ? hover.GetComponentInParent<NetworkChest>() : null;
+            if (!chest) return;
+            if (!Plugin.Routing.Value)
+                __instance.Message(MessageHud.MessageType.Center, "$sn_routing_disabled");
+            else if (!chest.CanEditFilter())
+                __instance.Message(MessageHud.MessageType.Center, "$piece_noaccess");
+            else
+                FilterDialog.Open(chest);
         }
+
+        // Escape closes the filter dialog, not the dialog and then the game menu.
+        [HarmonyPrefix, HarmonyPatch(typeof(Menu), nameof(Menu.Update))]
+        private static bool Menu_Update() => !FilterDialog.BlocksMenu;
 
         // Network chests and terminals tell in their hover text whether (and how) they are connected.
         [HarmonyPostfix, HarmonyPatch(typeof(Container), nameof(Container.GetHoverText))]
@@ -104,7 +112,7 @@ namespace BifrostStorage
         [HarmonyPostfix, HarmonyPatch(typeof(Chat), nameof(Chat.HasFocus))]
         private static void Chat_HasFocus(ref bool __result)
         {
-            if (StorageUI.TypingOrDialog) __result = true;
+            if (StorageUI.TypingOrDialog || FilterDialog.IsOpen) __result = true;
         }
     }
 }

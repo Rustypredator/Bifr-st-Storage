@@ -1,0 +1,6 @@
+<!-- Copy to Local.props (git-ignored) if the Valheim folder is not found automatically. -->
+<Project>
+  <PropertyGroup>
+    <VALHEIM_INSTALL>X:\SteamLibrary\steamapps\common\Valheim</VALHEIM_INSTALL>
+  </PropertyGroup>
+</Project>

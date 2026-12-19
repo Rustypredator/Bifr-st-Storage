@@ -1,0 +1,99 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <AssemblyName>BifrostStorage</AssemblyName>
+    <RootNamespace>BifrostStorage</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <!-- Base version. CI publishes this, or the next free patch version if this one is already released. -->
+    <Version>0.6.0</Version>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <RestoreAdditionalProjectSources>https://nuget.bepinex.dev/v3/index.json</RestoreAdditionalProjectSources>
+  </PropertyGroup>
+
+  <!--
+    Valheim install (game or dedicated server) for the game's own assemblies, which are not redistributable.
+    Resolution order: -p:VALHEIM_INSTALL=... / environment variable VALHEIM_INSTALL, an optional Local.props
+    (git-ignored, see Local.props.example), then the default Steam folders.
+  -->
+  <Import Project="Local.props" Condition="Exists('Local.props')" />
+  <PropertyGroup Condition="'$(VALHEIM_INSTALL)' == '' OR !Exists('$(VALHEIM_INSTALL)')">
+    <VALHEIM_INSTALL Condition="Exists('C:\Program Files (x86)\Steam\steamapps\common\Valheim')">C:\Program Files (x86)\Steam\steamapps\common\Valheim</VALHEIM_INSTALL>
+    <VALHEIM_INSTALL Condition="Exists('$(HOME)/.steam/steam/steamapps/common/Valheim')">$(HOME)/.steam/steam/steamapps/common/Valheim</VALHEIM_INSTALL>
+  </PropertyGroup>
+  <PropertyGroup>
+    <ManagedDir Condition="Exists('$(VALHEIM_INSTALL)/valheim_Data/Managed')">$(VALHEIM_INSTALL)/valheim_Data/Managed</ManagedDir>
+    <ManagedDir Condition="'$(ManagedDir)' == '' AND Exists('$(VALHEIM_INSTALL)/valheim_server_Data/Managed')">$(VALHEIM_INSTALL)/valheim_server_Data/Managed</ManagedDir>
+  </PropertyGroup>
+  <Target Name="CheckValheimInstall" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="'$(ManagedDir)' == ''"
+           Text="Valheim not found. Set VALHEIM_INSTALL (game or dedicated server folder), e.g. dotnet build -p:VALHEIM_INSTALL=&quot;X:\Steam\steamapps\common\Valheim&quot;, or put it in Local.props." />
+  </Target>
+
+  <ItemGroup>
+    <Compile Remove="bin\**;obj\**;dist\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Krafs.Publicizer" Version="2.2.1" PrivateAssets="all" />
+    <PackageReference Include="BepInEx.BaseLib" Version="5.4.21" PrivateAssets="all" />
+    <PackageReference Include="HarmonyX" Version="2.9.0" PrivateAssets="all" ExcludeAssets="all" GeneratePathProperty="true" />
+    <!-- Jotunn targets net462: download the package and reference its DLL directly. Its build props are skipped,
+         they would add their own publicized game references. -->
+    <PackageReference Include="JotunnLib" Version="2.30.3" PrivateAssets="all" ExcludeAssets="all" GeneratePathProperty="true" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="0Harmony">
+      <HintPath>$(PkgHarmonyX)/lib/netstandard2.0/0Harmony.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Jotunn">
+      <HintPath>$(PkgJotunnLib)/lib/net462/Jotunn.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Publicize Include="assembly_valheim" />
+    <!-- events: their backing fields would clash with the public event -->
+    <DoNotPublicize Include="assembly_valheim:SplitDialog.SplitAccepted;assembly_valheim:SplitDialog.SplitCanceled" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <GameRef Include="assembly_valheim;assembly_utils;assembly_guiutils;UnityEngine;UnityEngine.CoreModule;UnityEngine.UI;UnityEngine.UIModule;UnityEngine.TextRenderingModule;UnityEngine.InputLegacyModule;UnityEngine.PhysicsModule;UnityEngine.AssetBundleModule;UnityEngine.ParticleSystemModule;Unity.TextMeshPro" />
+    <Reference Include="@(GameRef)">
+      <HintPath>$(ManagedDir)/%(Identity).dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <!-- Single source of the version: the plugin attribute reads BuildInfo.Version. -->
+  <Target Name="GenerateBuildInfo" BeforeTargets="CoreCompile">
+    <PropertyGroup>
+      <BuildInfoFile>$(IntermediateOutputPath)BuildInfo.g.cs</BuildInfoFile>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(BuildInfoFile)" Overwrite="true" WriteOnlyWhenDifferent="true"
+                      Lines="namespace BifrostStorage { internal static class BuildInfo { public const string Version = &quot;$(Version)&quot;%3B } }" />
+    <ItemGroup>
+      <Compile Include="$(BuildInfoFile)" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Release builds produce dist/BifrostStorage-<Version>.zip (BifrostStorage/BifrostStorage.dll), the layout of
+       Nexus DLL mods: installable in Vortex ("Install From File") or unpacked into BepInEx/plugins. -->
+  <Target Name="PackageZip" AfterTargets="Build" Condition="'$(Configuration)' == 'Release'">
+    <PropertyGroup>
+      <PackageStage>$(IntermediateOutputPath)package/</PackageStage>
+      <PackageZip>$(MSBuildProjectDirectory)/dist/BifrostStorage-$(Version).zip</PackageZip>
+    </PropertyGroup>
+    <RemoveDir Directories="$(PackageStage)" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(PackageStage)BifrostStorage" />
+    <MakeDir Directories="$(MSBuildProjectDirectory)/dist" />
+    <ZipDirectory SourceDirectory="$(PackageStage)" DestinationFile="$(PackageZip)" Overwrite="true" />
+    <Message Importance="high" Text="Package: $(PackageZip)" />
+  </Target>
+
+</Project>

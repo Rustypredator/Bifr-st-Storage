@@ -8,11 +8,11 @@ Voraussetzungen: [BepInEx](https://thunderstore.io/c/valheim/p/denikson/BepInExP
 
 ## Installieren
 
-Fertige Versionen gibt es unter **Releases** (`BifrostStorage-<Version>.zip`). Das Zip enthält
-`BifrostStorage/BifrostStorage.dll`, wie bei Nexus-DLL-Mods:
+Fertige Versionen gibt es unter **Releases** (`BifrostStorage-<Version>.zip`). Das Zip hat das Thunderstore-Format,
+alles auf oberster Ebene: `BifrostStorage.dll`, `manifest.json` (Version, Abhängigkeiten) und diese README.
 
-- **Vortex:** **Mods → Install From File** (oder das Zip ins Vortex-Fenster ziehen), dann aktivieren und deployen.
-- **Von Hand / Server:** den Ordner `BifrostStorage` nach `BepInEx/plugins` entpacken.
+- **Vortex / r2modman:** **Mods → Install From File** (oder das Zip ins Fenster ziehen), dann aktivieren und deployen.
+- **Von Hand / Server:** `BifrostStorage.dll` nach `BepInEx/plugins` kopieren (gern in einen eigenen Unterordner).
 
 **Dedizierter Server:** Die DLL muss auch auf den Server und zu jedem Mitspieler (Jotunn prüft das beim Verbinden).
 
@@ -25,7 +25,9 @@ Spiel-Assemblies. BepInEx, Harmony und Jötunn kommen als NuGet-Pakete.
 dotnet build -c Release
 ```
 
-Erzeugt `dist/BifrostStorage-<Version>.zip`. Valheim wird in den Standard-Steam-Ordnern gesucht. Liegt es woanders:
+Erzeugt `dist/BifrostStorage-<Version>.zip`. Die `manifest.json` im Repo ist die Vorlage: `version_number` setzt der
+Build automatisch, Beschreibung und Abhängigkeiten pflegt man dort. Ein `icon.png` (256×256) im Repo-Ordner kommt
+automatisch mit ins Zip. Valheim wird in den Standard-Steam-Ordnern gesucht. Liegt es woanders:
 `dotnet build -c Release -p:VALHEIM_INSTALL="<Pfad zu Valheim>"`, die Umgebungsvariable `VALHEIM_INSTALL`, oder
 `Local.props.example` nach `Local.props` kopieren (git-ignoriert) und den Pfad eintragen.
 

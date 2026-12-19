@@ -1,0 +1,10 @@
+{
+    "name": "BifrostStorage",
+    "version_number": "0.0.0",
+    "website_url": "https://github.com/Rustypredator/Bifr-st-Storage",
+    "description": "Storage network: a terminal bridges all nearby Bifrost chests into one searchable window.",
+    "dependencies": [
+        "denikson-BepInExPack_Valheim-5.4.2360",
+        "ValheimModding-Jotunn-2.30.3"
+    ]
+}

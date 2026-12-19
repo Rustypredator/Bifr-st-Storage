@@ -82,15 +82,23 @@
     </ItemGroup>
   </Target>
 
-  <!-- Release builds produce dist/BifrostStorage-<Version>.zip (BifrostStorage/BifrostStorage.dll), the layout of
-       Nexus DLL mods: installable in Vortex ("Install From File") or unpacked into BepInEx/plugins. -->
+  <!-- Release builds produce dist/BifrostStorage-<Version>.zip in the Thunderstore layout, everything at the top level:
+       BifrostStorage.dll, manifest.json (version_number set to the build version), README.md and icon.png if present.
+       Installable with Vortex / r2modman, or unpacked into BepInEx/plugins. -->
   <Target Name="PackageZip" AfterTargets="Build" Condition="'$(Configuration)' == 'Release'">
     <PropertyGroup>
       <PackageStage>$(IntermediateOutputPath)package/</PackageStage>
       <PackageZip>$(MSBuildProjectDirectory)/dist/BifrostStorage-$(Version).zip</PackageZip>
+      <ManifestTemplate>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/manifest.json'))</ManifestTemplate>
+      <ManifestText>$([System.Text.RegularExpressions.Regex]::Replace('$(ManifestTemplate)', '"version_number"\s*:\s*"[^"]*"', '"version_number": "$(Version)"'))</ManifestText>
     </PropertyGroup>
+    <Error Condition="$(ManifestText.Contains(';'))" Text="manifest.json must not contain ';' (MSBuild item separator)." />
     <RemoveDir Directories="$(PackageStage)" />
-    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(PackageStage)BifrostStorage" />
+    <MakeDir Directories="$(PackageStage)" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(PackageStage)" />
+    <WriteLinesToFile File="$(PackageStage)manifest.json" Lines="$(ManifestText)" Overwrite="true" />
+    <Copy SourceFiles="README.md" DestinationFolder="$(PackageStage)" />
+    <Copy SourceFiles="icon.png" DestinationFolder="$(PackageStage)" Condition="Exists('icon.png')" />
     <MakeDir Directories="$(MSBuildProjectDirectory)/dist" />
     <ZipDirectory SourceDirectory="$(PackageStage)" DestinationFile="$(PackageZip)" Overwrite="true" />
     <Message Importance="high" Text="Package: $(PackageZip)" />

@@ -31,6 +31,10 @@ namespace BifrostStorage
             marker.transform.localPosition = Vector3.zero;
             marker.transform.localRotation = Quaternion.identity;
             marker.SetActive(false);
+            // The workbench marker carries a particle system that draws the floating hammer symbol above the
+            // station; the terminal only wants the circle.
+            foreach (ParticleSystem ps in marker.GetComponentsInChildren<ParticleSystem>(true))
+                Object.DestroyImmediate(ps.gameObject);
 
             // Own segment prefab with own materials (Jotunn keeps the clone out of the world).
             GameObject segment = PrefabManager.Instance.CreateClonedPrefab("sn_range_segment", srcCircle.m_prefab);

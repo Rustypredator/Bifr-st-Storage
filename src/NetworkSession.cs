@@ -2,17 +2,19 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using UnityEngine;
 
 namespace BifrostStorage
 {
     /// <summary>
-    /// One open terminal. Chests are claimed with the game's own open request (RPC_RequestOpen), all at once,
-    /// so ownership and "in use" work exactly like opening a chest by hand: nobody else can open a claimed
-    /// chest until the terminal closes, and a disconnect frees it automatically.
-    /// Contents are shown immediately from the data every client already has loaded; taking and storing
-    /// only touch chests whose claim was granted.
+    /// One open terminal. The window shows the contents every client already has loaded for the chests in range;
+    /// nothing is locked just for looking, so several players can use the same terminal or open single chests.
+    ///
+    /// Every action (take, store, stack, tidy) briefly claims only the chests it needs with the game's own open
+    /// request (RPC_RequestOpen), exactly like opening a chest by hand: the owner grants it unless the chest is in
+    /// use, hands over ownership with the latest contents, and the action runs on that fresh data. Right after the
+    /// action the chests are released again. Chests someone has open are skipped ("in use").
+    /// Actions run one after another in a small queue; chests this client already owns are claimed instantly.
     /// </summary>
     internal static class NetworkSession
     {
@@ -23,29 +25,60 @@ namespace BifrostStorage
             public int Total;
             public bool Unique;
             public Container UniqueContainer;
-            public ItemDrop.ItemData UniqueItem;
+            public Vector2i UniquePos;
         }
+
+        /// <summary>One action waiting for its chests.</summary>
+        private class Claim
+        {
+            public string Name;
+            public List<Container> Want;
+            public Action<List<Container>, int> Run; // ready chests, number of chests that were busy
+            public readonly HashSet<Container> Waiting = new HashSet<Container>();
+            public readonly Dictionary<Container, float> AwaitOwner = new Dictionary<Container, float>();
+            public readonly List<Container> Ready = new List<Container>();
+            public int Busy;
+            public float Started;
+        }
+
+        private const float ResponseTimeout = 3f;
+        private const float OwnershipTimeout = 5f;
 
         public static bool Active { get; private set; }
         public static NetworkTerminal Terminal { get; private set; }
 
-        private static readonly List<Container> Pending = new List<Container>();
-        private static readonly List<Container> Locked = new List<Container>();
-        private static readonly List<Container> Busy = new List<Container>();
-        private static readonly List<Container> Granted = new List<Container>();
-        private static readonly Dictionary<Container, float> GrantedAt = new Dictionary<Container, float>();
+        private static readonly List<Container> Chests = new List<Container>();
+        private static readonly Queue<Claim> Queue = new Queue<Claim>();
+        private static Claim _current;
+        // Claims we sent; answered even after the terminal closed, so a late answer never opens the chest window.
         private static readonly HashSet<Container> Outstanding = new HashSet<Container>();
 
         private static bool _dirty;
         private static readonly List<Entry> Entries = new List<Entry>();
 
-        public static int LockedCount => Locked.Count;
-        public static int PendingCount => Pending.Count + Granted.Count;
-        public static int BusyCount => Busy.Count;
+        public static int ChestCount => Chests.Count;
+        /// <summary>True while an action waits for chests (responses from their owners).</summary>
+        public static bool Working => _current != null || Queue.Count > 0;
+
+        /// <summary>Chests someone else has open right now (from the shared "in use" flag).</summary>
+        public static int BusyCount
+        {
+            get
+            {
+                int n = 0;
+                foreach (Container c in Chests)
+                    if (c && c.m_nview && c.m_nview.IsValid() && !c.IsOwner() && c.m_nview.GetZDO().GetInt(ZDOVars.s_inUse) == 1) n++;
+                return n;
+            }
+        }
+
         public static IReadOnlyList<Entry> AllEntries
         {
             get { if (_dirty) Recompute(); return Entries; }
         }
+
+        /// <summary>Increases whenever the entry list was rebuilt.</summary>
+        public static int Version { get; private set; }
 
         internal struct Slots
         {
@@ -54,11 +87,11 @@ namespace BifrostStorage
             public int FilteredChests;
         }
 
-        /// <summary>Free and total slots of the chests the terminal can use right now, split by filter.</summary>
+        /// <summary>Free and total slots of the chests in range, split by filter.</summary>
         public static Slots SlotStats()
         {
             var s = new Slots();
-            foreach (Container c in Locked)
+            foreach (Container c in Chests)
             {
                 if (!c || c.GetInventory() == null) continue;
                 Inventory inv = c.GetInventory();
@@ -78,9 +111,6 @@ namespace BifrostStorage
             return s;
         }
 
-        /// <summary>Increases whenever the entry list was rebuilt.</summary>
-        public static int Version { get; private set; }
-
         // ------------------------------------------------------------------ open / close
 
         public static void Open(NetworkTerminal terminal)
@@ -88,124 +118,181 @@ namespace BifrostStorage
             var sw = Stopwatch.StartNew();
             Close();
 
-            List<Container> chests = NetworkChest.FindInRange(terminal.transform.position, Plugin.Range.Value);
             Terminal = terminal;
             Active = true;
-
-            long playerId = Game.instance.GetPlayerProfile().GetPlayerID();
             Outstanding.RemoveWhere(c => !c);
-            foreach (Container c in chests)
-            {
-                Pending.Add(c);
-                Outstanding.Add(c);
-                c.m_nview.InvokeRPC("RPC_RequestOpen", playerId);
-            }
+            Chests.AddRange(NetworkChest.FindInRange(terminal.transform.position, Plugin.Range.Value));
+            foreach (Container c in Chests)
+                c.GetInventory().m_onChanged += OnChestChanged;
 
             InventoryGui.instance.Show(null);
             StorageUI.Ensure().Open();
             _dirty = true;
 
-            if (chests.Count == 0)
+            if (Chests.Count == 0)
                 Player.m_localPlayer?.Message(MessageHud.MessageType.Center, "$sn_no_chests");
             if (Plugin.TimingLog.Value)
-                Plugin.Log.LogInfo($"Terminal opened: {chests.Count} chests requested in {sw.Elapsed.TotalMilliseconds:F2} ms");
+                Plugin.Log.LogInfo($"Terminal opened: {Chests.Count} chests in {sw.Elapsed.TotalMilliseconds:F2} ms");
         }
 
         public static void Close()
         {
             if (!Active) return;
             Active = false;
-            foreach (Container c in Locked)
-            {
-                if (!c) continue;
-                c.GetInventory().m_onChanged -= OnChestChanged;
-                if (c.m_nview && c.m_nview.IsValid() && c.IsOwner())
-                {
-                    c.m_inUse = false;
-                    c.UpdateUseVisual();
-                }
-            }
-            Locked.Clear();
-            Pending.Clear();
-            Busy.Clear();
-            Granted.Clear();
-            GrantedAt.Clear();
+            if (_current != null) Release(_current.Ready);
+            _current = null;
+            Queue.Clear();
+            foreach (Container c in Chests)
+                if (c && c.GetInventory() != null) c.GetInventory().m_onChanged -= OnChestChanged;
+            Chests.Clear();
             Entries.Clear();
             Terminal = null;
             StorageUI.Instance?.Close();
         }
 
+        private static void OnChestChanged() => _dirty = true;
+
+        /// <summary>Called every frame while open: drops lost chests, picks up others' changes, advances actions.</summary>
+        public static void Validate()
+        {
+            for (int i = Chests.Count - 1; i >= 0; i--)
+            {
+                Container c = Chests[i];
+                if (c && c.m_nview && c.m_nview.IsValid() && c.GetInventory() != null)
+                {
+                    // The game reloads changed chests once a second; this shows others' changes at once
+                    // (a cheap revision check, and a no-op while a chest is in use).
+                    c.Load();
+                    continue;
+                }
+                if (c && c.GetInventory() != null) c.GetInventory().m_onChanged -= OnChestChanged;
+                Chests.RemoveAt(i);
+                _dirty = true;
+            }
+            Process();
+        }
+
+        // ------------------------------------------------------------------ claims
+
+        private static void Enqueue(string name, IEnumerable<Container> want, Action<List<Container>, int> run)
+        {
+            if (!Active) return;
+            Queue.Enqueue(new Claim { Name = name, Want = want.Where(c => c).Distinct().ToList(), Run = run });
+            Process();
+        }
+
+        private static void Process()
+        {
+            // Several instant actions (chests we already own) can finish in one frame.
+            for (int guard = 0; guard < 16 && Active; guard++)
+            {
+                if (_current == null)
+                {
+                    if (Queue.Count == 0) return;
+                    _current = Queue.Dequeue();
+                    Start(_current);
+                }
+                if (!Advance(_current)) return;
+                Claim done = _current;
+                _current = null;
+                Execute(done);
+            }
+        }
+
+        private static void Start(Claim claim)
+        {
+            claim.Started = Time.time;
+            long playerId = Game.instance.GetPlayerProfile().GetPlayerID();
+            foreach (Container c in claim.Want)
+            {
+                if (!c.m_nview || !c.m_nview.IsValid()) continue;
+                if (c.IsOwner())
+                {
+                    if (c.IsInUse()) claim.Busy++; // open in this client's own chest window
+                    else Acquire(claim, c);
+                    continue;
+                }
+                claim.Waiting.Add(c);
+                Outstanding.Add(c);
+                c.m_nview.InvokeRPC("RPC_RequestOpen", playerId);
+            }
+        }
+
+        /// <summary>Returns true when every chest of the claim is ready, busy or timed out.</summary>
+        private static bool Advance(Claim claim)
+        {
+            foreach (Container c in claim.AwaitOwner.Keys.ToList())
+            {
+                if (!c || !c.m_nview || !c.m_nview.IsValid())
+                {
+                    claim.AwaitOwner.Remove(c);
+                }
+                else if (c.IsOwner())
+                {
+                    claim.AwaitOwner.Remove(c);
+                    if (c.IsInUse()) claim.Busy++;
+                    else Acquire(claim, c);
+                }
+                else if (Time.time - claim.AwaitOwner[c] > OwnershipTimeout)
+                {
+                    claim.AwaitOwner.Remove(c);
+                    claim.Busy++;
+                }
+            }
+            if (claim.Waiting.Count > 0 && Time.time - claim.Started > ResponseTimeout)
+            {
+                claim.Busy += claim.Waiting.Count; // owner never answered (left, or chest unloaded there)
+                claim.Waiting.Clear();
+            }
+            return claim.Waiting.Count == 0 && claim.AwaitOwner.Count == 0;
+        }
+
+        private static void Acquire(Claim claim, Container c)
+        {
+            c.Load();         // newest contents first (Load is skipped while in use)
+            c.m_inUse = true; // others' open requests are refused until released; no lid animation for this
+            claim.Ready.Add(c);
+        }
+
+        private static void Release(List<Container> chests)
+        {
+            foreach (Container c in chests)
+                if (c && c.m_nview && c.m_nview.IsValid() && c.IsOwner()) c.m_inUse = false;
+        }
+
+        private static void Execute(Claim claim)
+        {
+            try
+            {
+                claim.Run(claim.Ready.Where(c => c && c.IsOwner() && c.GetInventory() != null).ToList(), claim.Busy);
+            }
+            catch (Exception e)
+            {
+                Plugin.Log.LogError($"{claim.Name} failed: {e}");
+            }
+            finally
+            {
+                Release(claim.Ready);
+                _dirty = true;
+            }
+        }
+
         /// <summary>Called from the Container.RPC_OpenResponse patch. Returns true if the response was ours.</summary>
         public static bool HandleOpenResponse(Container c, bool granted)
         {
-            // Every claim we sent is answered here, even after the terminal closed, so a late answer
-            // never pops open the normal chest window.
             if (!Outstanding.Remove(c)) return false;
-            if (!Active || !Pending.Remove(c)) return true;
-            if (granted)
-            {
-                // Ownership can arrive a moment after the answer (the game's own chest window waits for it too).
-                Granted.Add(c);
-                GrantedAt[c] = Time.time;
-                PromoteGranted();
-            }
-            else
-            {
-                Busy.Add(c);
-            }
-            _dirty = true;
+            if (_current == null || !_current.Waiting.Remove(c)) return true;
+            // Ownership can arrive a moment after the answer (the game's own chest window waits for it too).
+            if (granted) _current.AwaitOwner[c] = Time.time;
+            else _current.Busy++;
+            Process();
             return true;
         }
 
-        private static void PromoteGranted()
+        private static void ReportBusy(Player player, int busy, bool nothingDone, string fallback)
         {
-            for (int i = Granted.Count - 1; i >= 0; i--)
-            {
-                Container c = Granted[i];
-                if (!c || !c.m_nview || !c.m_nview.IsValid())
-                {
-                    Granted.RemoveAt(i);
-                    continue;
-                }
-                if (c.IsOwner())
-                {
-                    Granted.RemoveAt(i);
-                    // Same state as an opened chest, without the open sound of every chest at once.
-                    c.m_inUse = true;
-                    c.UpdateUseVisual();
-                    c.GetInventory().m_onChanged += OnChestChanged;
-                    Locked.Add(c);
-                    _dirty = true;
-                }
-                else if (Time.time - GrantedAt[c] > 5f)
-                {
-                    Granted.RemoveAt(i);
-                    Busy.Add(c);
-                    _dirty = true;
-                }
-            }
-        }
-
-        private static void OnChestChanged() => _dirty = true;
-
-        /// <summary>Drops chests that were destroyed or whose ownership we lost. Called every frame while open.</summary>
-        public static void Validate()
-        {
-            if (Granted.Count > 0) PromoteGranted();
-            for (int i = Locked.Count - 1; i >= 0; i--)
-            {
-                Container c = Locked[i];
-                if (c && c.m_nview && c.m_nview.IsValid() && c.IsOwner()) continue;
-                if (c) c.GetInventory().m_onChanged -= OnChestChanged;
-                Locked.RemoveAt(i);
-                _dirty = true;
-            }
-            for (int i = Pending.Count - 1; i >= 0; i--)
-            {
-                if (Pending[i] && Pending[i].m_nview && Pending[i].m_nview.IsValid()) continue;
-                Pending.RemoveAt(i);
-                _dirty = true;
-            }
+            if (!nothingDone) return;
+            player.Message(MessageHud.MessageType.Center, busy > 0 ? "$sn_chests_busy" : fallback);
         }
 
         // ------------------------------------------------------------------ aggregation
@@ -217,20 +304,13 @@ namespace BifrostStorage
             return item.m_shared.m_name + "|" + item.m_worldLevel + "|" + q;
         }
 
-        private static IEnumerable<Container> Visible()
-        {
-            foreach (var c in Locked) yield return c;
-            foreach (var c in Pending) if (c) yield return c;
-            foreach (var c in Granted) if (c) yield return c;
-        }
-
         private static void Recompute()
         {
             var sw = Stopwatch.StartNew();
             _dirty = false;
             Entries.Clear();
             var byKey = new Dictionary<string, Entry>();
-            foreach (Container c in Visible())
+            foreach (Container c in Chests)
             {
                 if (!c || c.GetInventory() == null) continue;
                 foreach (ItemDrop.ItemData item in c.GetInventory().GetAllItems())
@@ -238,7 +318,7 @@ namespace BifrostStorage
                     if (item.m_shared.m_maxStackSize <= 1)
                     {
                         // Unstackable items (weapons, armour ...) keep their own durability/data: one entry each.
-                        Entries.Add(new Entry { Sample = item, Total = 1, Unique = true, UniqueContainer = c, UniqueItem = item });
+                        Entries.Add(new Entry { Sample = item, Total = 1, Unique = true, UniqueContainer = c, UniquePos = item.m_gridPos });
                         continue;
                     }
                     string key = KeyOf(item);
@@ -303,85 +383,107 @@ namespace BifrostStorage
 
         // ------------------------------------------------------------------ tidy
 
-        /// <summary>Combines stacks and sorts the claimed chests (see ChestTidy).</summary>
+        /// <summary>Combines stacks and sorts the chests (see ChestTidy). Chests someone has open are left out.</summary>
         public static void Tidy()
         {
-            Player player = Player.m_localPlayer;
-            if (!Active || player == null) return;
-            if (Locked.Count == 0)
+            if (!Active || Chests.Count == 0)
             {
-                player.Message(MessageHud.MessageType.Center, PendingCount > 0 ? "$sn_waiting..." : "$sn_no_chests");
+                Player.m_localPlayer?.Message(MessageHud.MessageType.Center, "$sn_no_chests");
                 return;
             }
-            var sw = Stopwatch.StartNew();
-            ChestTidy.Result r = ChestTidy.Run(Locked);
-            _dirty = true;
-            InventoryGui.instance.m_moveItemEffects.Create(player.transform.position, Quaternion.identity);
-            string msg = r.Merged + r.Pulled + r.Ejected + r.SlotsFreed > 0
-                ? $"$sn_tidied: {r.SlotsFreed} $sn_slots_freed"
-                : "$sn_tidied";
-            player.Message(MessageHud.MessageType.Center, Localization.instance.Localize(msg));
-            if (Plugin.TimingLog.Value)
-                Plugin.Log.LogInfo($"Tidy: {Locked.Count} chests, {r.Ejected} items moved out of item filters, {r.Pulled} items routed, {r.Merged} stacks merged, " +
-                    $"{r.SlotsFreed} slots freed in {sw.Elapsed.TotalMilliseconds:F2} ms");
+            Enqueue("Tidy", Chests, (ready, busy) =>
+            {
+                Player player = Player.m_localPlayer;
+                if (!player) return;
+                var sw = Stopwatch.StartNew();
+                ChestTidy.Result r = ChestTidy.Run(ready);
+                InventoryGui.instance.m_moveItemEffects.Create(player.transform.position, Quaternion.identity);
+                string msg = r.Merged + r.Pulled + r.Ejected + r.SlotsFreed > 0
+                    ? $"$sn_tidied: {r.SlotsFreed} $sn_slots_freed"
+                    : "$sn_tidied";
+                if (busy > 0) msg += $" ({busy} $sn_busy)";
+                player.Message(MessageHud.MessageType.Center, Localization.instance.Localize(msg));
+                if (Plugin.TimingLog.Value)
+                    Plugin.Log.LogInfo($"Tidy: {ready.Count} chests ({busy} busy), {r.Ejected} items moved out of item filters, " +
+                        $"{r.Pulled} items routed, {r.Merged} stacks merged, {r.SlotsFreed} slots freed in {sw.Elapsed.TotalMilliseconds:F2} ms");
+            });
         }
 
         // ------------------------------------------------------------------ take
 
-        /// <summary>Moves up to <paramref name="amount"/> of an entry into the player's inventory. Returns the amount moved.</summary>
-        public static int TakeToPlayer(Entry entry, int amount)
+        /// <summary>Moves up to <paramref name="amount"/> of an entry into the player's inventory.</summary>
+        public static void TakeToPlayer(Entry entry, int amount)
         {
-            Player player = Player.m_localPlayer;
-            if (!Active || player == null || entry == null || amount <= 0) return 0;
-            Inventory pinv = player.GetInventory();
-            int moved = 0;
+            if (!Active || entry == null || amount <= 0) return;
+            List<Container> sources = entry.Unique
+                ? new List<Container> { entry.UniqueContainer }
+                : Chests.Where(c => c && c.GetInventory() != null && c.GetInventory().GetAllItems().Any(i => KeyOf(i) == entry.Key)).ToList();
 
-            if (entry.Unique)
+            Enqueue("Take", sources, (ready, busy) =>
             {
-                Container c = entry.UniqueContainer;
-                if (Locked.Contains(c) && c.GetInventory().ContainsItem(entry.UniqueItem))
-                    moved = ItemMover.Move(c.GetInventory(), pinv, entry.UniqueItem, 1);
-            }
-            else
-            {
-                // Smallest stacks first: frees chest slots and keeps full stacks together.
-                var sources = new List<KeyValuePair<Container, ItemDrop.ItemData>>();
-                foreach (Container c in Locked)
-                    foreach (ItemDrop.ItemData item in c.GetInventory().GetAllItems())
-                        if (KeyOf(item) == entry.Key)
-                            sources.Add(new KeyValuePair<Container, ItemDrop.ItemData>(c, item));
-                sources.Sort((a, b) => a.Value.m_stack.CompareTo(b.Value.m_stack));
+                Player player = Player.m_localPlayer;
+                if (!player) return;
+                Inventory pinv = player.GetInventory();
+                int moved = 0;
 
-                foreach (var src in sources)
+                if (entry.Unique)
                 {
-                    int want = Math.Min(amount - moved, src.Value.m_stack);
-                    if (want <= 0) break;
-                    int got = ItemMover.Move(src.Key.GetInventory(), pinv, src.Value, want);
-                    moved += got;
-                    if (got < want) break; // inventory full
+                    Container c = entry.UniqueContainer;
+                    if (ready.Contains(c))
+                    {
+                        // The chest was reloaded on claim: find the item again by slot and name.
+                        ItemDrop.ItemData item = c.GetInventory().GetItemAt(entry.UniquePos.x, entry.UniquePos.y);
+                        if (item != null && item.m_shared.m_name == entry.Sample.m_shared.m_name)
+                            moved = ItemMover.Move(c.GetInventory(), pinv, item, 1);
+                    }
                 }
-            }
+                else
+                {
+                    // Smallest stacks first: frees chest slots and keeps full stacks together.
+                    var stacks = new List<KeyValuePair<Container, ItemDrop.ItemData>>();
+                    foreach (Container c in ready)
+                        foreach (ItemDrop.ItemData item in c.GetInventory().GetAllItems())
+                            if (KeyOf(item) == entry.Key)
+                                stacks.Add(new KeyValuePair<Container, ItemDrop.ItemData>(c, item));
+                    stacks.Sort((a, b) => a.Value.m_stack.CompareTo(b.Value.m_stack));
 
-            if (moved < amount && moved == 0)
-                player.Message(MessageHud.MessageType.Center, PendingCount > 0 ? "$sn_waiting..." : "$sn_inv_full");
-            if (moved > 0)
-            {
-                InventoryGui.instance.m_moveItemEffects.Create(player.transform.position, Quaternion.identity);
-                _dirty = true;
-            }
-            return moved;
+                    foreach (var src in stacks)
+                    {
+                        int want = Math.Min(amount - moved, src.Value.m_stack);
+                        if (want <= 0) break;
+                        int got = ItemMover.Move(src.Key.GetInventory(), pinv, src.Value, want);
+                        moved += got;
+                        if (got < want) break; // inventory full
+                    }
+                }
+
+                if (moved > 0)
+                    InventoryGui.instance.m_moveItemEffects.Create(player.transform.position, Quaternion.identity);
+                else
+                    ReportBusy(player, busy, true, InventoryRules.SpaceFor(pinv, entry.Sample) <= 0 ? "$sn_inv_full" : "$sn_gone");
+            });
         }
 
         // ------------------------------------------------------------------ store
 
-        /// <summary>Stores up to <paramref name="amount"/> of a player item into the network. Returns the amount moved.</summary>
-        public static int StoreFromPlayer(ItemDrop.ItemData item, int amount, bool unequip)
+        /// <summary>Stores up to <paramref name="amount"/> of a player item into the network.</summary>
+        public static void StoreFromPlayer(ItemDrop.ItemData item, int amount, bool unequip)
         {
-            Player player = Player.m_localPlayer;
-            if (!Active || player == null || item == null || amount <= 0) return 0;
-            if (item.m_shared.m_questItem) return 0;
+            if (!Active || item == null || amount <= 0 || item.m_shared.m_questItem) return;
+            Enqueue("Store", Chests, (ready, busy) =>
+            {
+                Player player = Player.m_localPlayer;
+                if (!player) return;
+                int moved = StoreInto(ready, player, item, amount, unequip);
+                if (moved > 0) InventoryGui.instance.m_moveItemEffects.Create(player.transform.position, Quaternion.identity);
+                else ReportBusy(player, busy, true, "$sn_full");
+            });
+        }
+
+        private static int StoreInto(List<Container> chests, Player player, ItemDrop.ItemData item, int amount, bool unequip)
+        {
             Inventory pinv = player.GetInventory();
-            if (!pinv.ContainsItem(item)) return 0;
+            if (!pinv.ContainsItem(item)) return 0; // moved or used up in the meantime
 
             if (player.IsItemEquiped(item))
             {
@@ -392,30 +494,29 @@ namespace BifrostStorage
 
             amount = Math.Min(amount, item.m_stack);
             int moved = 0;
-            foreach (Container c in StoreTargets(item))
+            foreach (Container c in StoreTargets(chests, item))
             {
                 int want = amount - moved;
                 if (want <= 0) break;
                 moved += ItemMover.Move(pinv, c.GetInventory(), item, want);
                 if (!pinv.ContainsItem(item)) break;
             }
-            if (moved > 0) _dirty = true;
             return moved;
         }
 
         /// <summary>
         /// Chests in the order items should go: ones already holding this item first, then the rest.
-        /// With routing enabled, filtered chests come before everything else for items they hold and are
+        /// With routing enabled, filtered chests come before everything else for items they accept and are
         /// skipped for all other items; unfiltered chests then take the overflow as usual.
         /// </summary>
-        private static List<Container> StoreTargets(ItemDrop.ItemData item)
+        private static List<Container> StoreTargets(List<Container> chests, ItemDrop.ItemData item)
         {
             var filteredSpace = new List<Container>();
             var filteredSame = new List<Container>();
             var withSpaceInStack = new List<Container>();
             var withSame = new List<Container>();
             var others = new List<Container>();
-            foreach (Container c in Locked)
+            foreach (Container c in chests)
             {
                 NetworkChest nc = NetworkChest.Of(c);
                 bool filtered = nc && nc.IsFiltered;
@@ -446,46 +547,51 @@ namespace BifrostStorage
         /// <summary>Stores every eligible inventory item. With onlyKnown, only items the network already holds (place stacks).</summary>
         public static void StoreBulk(bool onlyKnown)
         {
-            Player player = Player.m_localPlayer;
-            if (!Active || player == null) return;
-            bool includeHotbar = onlyKnown ? Plugin.StackIncludesHotbar.Value : !Plugin.StoreAllKeepsHotbar.Value;
-
-            HashSet<string> known = null;
-            if (onlyKnown)
+            if (!Active) return;
+            Enqueue(onlyKnown ? "Stack" : "Store all", Chests, (ready, busy) =>
             {
-                known = new HashSet<string>();
-                foreach (Container c in Locked)
+                Player player = Player.m_localPlayer;
+                if (!player) return;
+                bool includeHotbar = onlyKnown ? Plugin.StackIncludesHotbar.Value : !Plugin.StoreAllKeepsHotbar.Value;
+
+                HashSet<string> known = null;
+                if (onlyKnown)
                 {
-                    foreach (ItemDrop.ItemData it in c.GetInventory().GetAllItems())
-                        known.Add(it.m_shared.m_name);
-                    // An empty "specific item" chest still asks for its item.
-                    NetworkChest nc = NetworkChest.Of(c);
-                    if (nc && nc.IsFiltered && nc.RouteMode == NetworkChest.RouteItem && nc.RouteItemName.Length > 0)
-                        known.Add(nc.RouteItemName);
+                    known = new HashSet<string>();
+                    foreach (Container c in ready)
+                    {
+                        foreach (ItemDrop.ItemData it in c.GetInventory().GetAllItems())
+                            known.Add(it.m_shared.m_name);
+                        // An empty "specific item" chest still asks for its item.
+                        NetworkChest nc = NetworkChest.Of(c);
+                        if (nc && nc.IsFiltered && nc.RouteMode == NetworkChest.RouteItem && nc.RouteItemName.Length > 0)
+                            known.Add(nc.RouteItemName);
+                    }
                 }
-            }
 
-            int total = 0;
-            bool full = false;
-            foreach (ItemDrop.ItemData item in player.GetInventory().GetAllItems().ToList())
-            {
-                if (!InventoryRules.CanBulkStore(player, item, includeHotbar)) continue;
-                if (known != null && !known.Contains(item.m_shared.m_name)) continue;
-                int want = item.m_stack;
-                int got = StoreFromPlayer(item, want, unequip: false);
-                total += got;
-                if (got < want) full = true;
-            }
+                int total = 0;
+                bool full = false;
+                foreach (ItemDrop.ItemData item in player.GetInventory().GetAllItems().ToList())
+                {
+                    if (!InventoryRules.CanBulkStore(player, item, includeHotbar)) continue;
+                    if (known != null && !known.Contains(item.m_shared.m_name)) continue;
+                    int want = item.m_stack;
+                    int got = StoreInto(ready, player, item, want, unequip: false);
+                    total += got;
+                    if (got < want) full = true;
+                }
 
-            if (total > 0)
-            {
-                InventoryGui.instance.m_moveItemEffects.Create(player.transform.position, Quaternion.identity);
-                player.Message(MessageHud.MessageType.Center, Localization.instance.Localize("$sn_stored: " + total));
-            }
-            if (full)
-                player.Message(MessageHud.MessageType.Center, PendingCount > 0 ? "$sn_waiting..." : "$sn_full");
-            else if (total == 0)
-                player.Message(MessageHud.MessageType.Center, "$sn_nothing");
+                if (total > 0)
+                {
+                    InventoryGui.instance.m_moveItemEffects.Create(player.transform.position, Quaternion.identity);
+                    string msg = "$sn_stored: " + total + (busy > 0 ? $" ({busy} $sn_busy)" : "");
+                    player.Message(MessageHud.MessageType.Center, Localization.instance.Localize(msg));
+                }
+                else if (full)
+                    ReportBusy(player, busy, true, "$sn_full");
+                else
+                    player.Message(MessageHud.MessageType.Center, "$sn_nothing");
+            });
         }
     }
 

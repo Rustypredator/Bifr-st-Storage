@@ -25,10 +25,13 @@ namespace BifrostStorage
         }
 
         // Opening a normal chest while the terminal is open closes the terminal.
+        // Opening the plain inventory hides the chest panel at once: the game only hides it in its next update, and
+        // Hide() leaves it active, so for a few frames the last opened chest would flash up (a game quirk).
         [HarmonyPostfix, HarmonyPatch(typeof(InventoryGui), nameof(InventoryGui.Show))]
-        private static void InventoryGui_Show(Container container)
+        private static void InventoryGui_Show(InventoryGui __instance, Container container)
         {
             if (container != null) NetworkSession.Close();
+            else if (__instance.m_container) __instance.m_container.gameObject.SetActive(false);
         }
 
         [HarmonyPrefix, HarmonyPatch(typeof(InventoryGui), nameof(InventoryGui.OnDestroy))]
@@ -47,11 +50,7 @@ namespace BifrostStorage
 
             Player player = Player.m_localPlayer;
             if (player == null || player.IsTeleporting() || item.m_shared.m_questItem) return false;
-            int stored = NetworkSession.StoreFromPlayer(item, item.m_stack, unequip: true);
-            if (stored > 0)
-                __instance.m_moveItemEffects.Create(player.transform.position, UnityEngine.Quaternion.identity);
-            else
-                player.Message(MessageHud.MessageType.Center, NetworkSession.PendingCount > 0 ? "$sn_waiting..." : "$sn_full");
+            NetworkSession.StoreFromPlayer(item, item.m_stack, unequip: true);
             return false;
         }
 

@@ -1,6 +1,6 @@
 {
     "name": "BifrostStorage",
-    "version_number": "0.0.0",
+    "version_number": "0.6.0",
     "website_url": "https://github.com/Rustypredator/Bifr-st-Storage",
     "description": "Storage network: a terminal bridges all nearby Bifrost chests into one searchable window.",
     "dependencies": [

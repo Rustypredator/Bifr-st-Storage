@@ -252,7 +252,8 @@ namespace BifrostStorage
             if (user != Player.m_localPlayer || item == null) return false;
             // Using an item on the terminal (hotbar key while looking at it) stores it.
             if (!NetworkSession.Active) return false;
-            return NetworkSession.StoreFromPlayer(item, item.m_stack, unequip: true) > 0;
+            NetworkSession.StoreFromPlayer(item, item.m_stack, unequip: true);
+            return true;
         }
     }
 }

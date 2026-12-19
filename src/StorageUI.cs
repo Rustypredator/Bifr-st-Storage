@@ -406,7 +406,7 @@ namespace BifrostStorage
                 return;
             }
             _holdTime += Time.deltaTime;
-            if (_holdState == 0 && _holdTime > 0.5f && NetworkSession.PendingCount == 0)
+            if (_holdState == 0 && _holdTime > 0.5f)
             {
                 NetworkSession.StoreBulk(onlyKnown: true);
                 _holdState = 1;
@@ -424,9 +424,10 @@ namespace BifrostStorage
 
         private string StatusText()
         {
-            string s = $"{NetworkSession.LockedCount} $sn_chests";
-            if (NetworkSession.PendingCount > 0) s += $"  ·  {NetworkSession.PendingCount} $sn_waiting";
-            if (NetworkSession.BusyCount > 0) s += $"  ·  <color=#ff9070>{NetworkSession.BusyCount} $sn_busy</color>";
+            string s = $"{NetworkSession.ChestCount} $sn_chests";
+            int busy = NetworkSession.BusyCount;
+            if (busy > 0) s += $"  ·  <color=#ff9070>{busy} $sn_busy</color>";
+            if (NetworkSession.Working) s += "  ·  $sn_waiting...";
             if (_slots.Total > 0)
             {
                 // Colour by the room that takes anything; filtered room is listed apart.
@@ -587,9 +588,7 @@ namespace BifrostStorage
             {
                 if (ig.m_dragInventory == player.GetInventory() && ig.m_dragItem != null)
                 {
-                    int stored = NetworkSession.StoreFromPlayer(ig.m_dragItem, ig.m_dragAmount, unequip: true);
-                    if (stored > 0) ig.m_moveItemEffects.Create(player.transform.position, Quaternion.identity);
-                    else player.Message(MessageHud.MessageType.Center, NetworkSession.PendingCount > 0 ? "$sn_waiting..." : "$sn_full");
+                    NetworkSession.StoreFromPlayer(ig.m_dragItem, ig.m_dragAmount, unequip: true);
                 }
                 ig.SetupDragItem(null, null, 1);
                 return;
